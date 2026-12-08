@@ -1,0 +1,13 @@
+{
+  "name": "cc-mods-lab",
+  "owner": {
+    "name": "cc-mods-lab"
+  },
+  "plugins": [
+    {
+      "name": "usage-bar",
+      "source": "./"
+    }
+  ],
+  "description": "Claude Code の小さな道具"
+}

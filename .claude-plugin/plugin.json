@@ -1,0 +1,9 @@
+{
+  "name": "usage-bar",
+  "version": "0.1.0",
+  "description": "利用枠(5時間・週)の使用率を入力欄の上に細いバーで常に表示する",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "cc-mods-lab"
+  }
+}
