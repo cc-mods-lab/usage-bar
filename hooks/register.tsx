@@ -1,11 +1,13 @@
-import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Limit } from '../types'
 
-const limits = atom({ plugin: 'usage-bar', key: 'limits' } as const, [] as Limit[])
+// 窓ごと（5時間・週）に最後に分かった値を、セッションをまたいで $.store に残す。
+// 届いた数字に一部の窓しか入っていなくても、ほかの窓の表示が消えないようにする。
+const STORE_KEY = 'limits'
 
 const LABEL: Record<string, string> = { five_hour: '5時間', seven_day: '週', spend_limit: '上限' }
+const ORDER = ['five_hour', 'seven_day', 'spend_limit']
 
 function bar(p: number): string {
   const n = Math.max(0, Math.min(10, Math.round(p / 10)))
@@ -28,27 +30,48 @@ function color(p: number): string {
   return 'success'
 }
 
+function toList(v: unknown): Limit[] {
+  return Array.isArray(v) ? (v as Limit[]).filter(l => l && typeof l.kind === 'string') : []
+}
+
+// 回復時刻を過ぎた窓は、もう古い数字なので捨てる
+function fresh(ls: Limit[], now: number): Limit[] {
+  return ls.filter(l => {
+    if (!l.resetsAt) return true
+    const t = new Date(l.resetsAt).getTime()
+    return isNaN(t) || t > now
+  })
+}
+
+async function save($: EngineInterface, incoming: readonly Limit[]): Promise<void> {
+  if (incoming.length === 0) return
+  const now = await $.clock.now()
+  const byKind = new Map<string, Limit>()
+  for (const l of fresh(toList(await $.store.get(STORE_KEY)), now)) byKind.set(l.kind, l)
+  for (const l of incoming) byKind.set(l.kind, { kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt })
+  await $.store.set(STORE_KEY, [...byKind.values()])
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     const u = await $.session.usage()
-    await update($, limits, () => u.rateLimits.map(l => ({ ...l })))
+    await save($, u.rateLimits)
     return r
   })
 
   on('session.measure', async ($, e, next) => {
-    if (e.changed.includes('rateLimits')) {
-      await update($, limits, () => e.rateLimits.map(l => ({ ...l })))
-    }
+    if (e.changed.includes('rateLimits')) await save($, e.rateLimits)
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const ls = await read($, limits)
-    if (e.props.hasSurvey || ls.length === 0) return next(e)
+    if (e.props.hasSurvey) return next(e)
+    const now = await $.clock.now()
+    const ls = fresh(toList(await $.store.get(STORE_KEY)), now)
+    if (ls.length === 0) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const order = ['five_hour', 'seven_day', 'spend_limit']
-    const sorted = [...ls].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+    const sorted = [...ls].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
     return (
       <Box>
         <Text dimColor>利用枠 </Text>
